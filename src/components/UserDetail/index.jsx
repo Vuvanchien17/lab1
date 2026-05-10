@@ -22,15 +22,17 @@ function UserDetail() {
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    fetchModel(`/user/${userId}`)
-      .then((data) => {
+    const loadUser = async () => {
+      try {
+        const data = await fetchModel(`/user/${userId}`);
         setUser(data);
-        setLoading(false);
-      })
-      .catch((err) => {
+      } catch (err) {
         setError(err.message);
+      } finally {
         setLoading(false);
-      });
+      }
+    };
+    loadUser();
   }, [userId]);
 
   if (loading) {

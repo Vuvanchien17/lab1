@@ -22,15 +22,18 @@ function UserList() {
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    fetchModel("/user/list")
-      .then((data) => {
+    const loadUsers = async () => {
+      try {
+        const data = await fetchModel("/user/list");
+        console.log(data);
         setUsers(data);
-        setLoading(false);
-      })
-      .catch((err) => {
+      } catch (err) {
         setError(err.message);
+      } finally {
         setLoading(false);
-      });
+      }
+    };
+    loadUsers();
   }, []);
 
   if (loading) {

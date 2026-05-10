@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   Box,
   Button,
@@ -14,7 +14,8 @@ import {
 import { Link, useParams, useNavigate } from "react-router-dom";
 
 import "./styles.css";
-import fetchModel from "../../lib/fetchModelData";
+import fetchModel, { imageUrl } from "../../lib/fetchModelData";
+import CommentForm from "../CommentForm";
 
 function formatDateTime(dateTimeString) {
   if (!dateTimeString) {
@@ -31,18 +32,72 @@ function formatDateTime(dateTimeString) {
   return date.toLocaleString();
 }
 
-function getImageUrl(fileName) {
+function getLocalImageUrl(fileName) {
   try {
     return require(`../../images/${fileName}`);
-  } catch (error) {
+  } catch {
     return null;
   }
+}
+
+function PhotoMedia({ fileName, alt }) {
+  const [src, setSrc] = useState(() => imageUrl(fileName));
+  const [triedFallback, setTriedFallback] = useState(false);
+
+  useEffect(() => {
+    setSrc(imageUrl(fileName));
+    setTriedFallback(false);
+  }, [fileName]);
+
+  const handleError = () => {
+    if (triedFallback) return;
+    setTriedFallback(true);
+    const local = getLocalImageUrl(fileName);
+    if (local) setSrc(local);
+  };
+
+  if (!fileName) return null;
+  return (
+    <CardMedia
+      component="img"
+      image={src}
+      alt={alt || fileName}
+      onError={handleError}
+    />
+  );
+}
+
+function PhotoComments({ comments }) {
+  if (!comments || comments.length === 0) {
+    return <Typography>No comments for this photo.</Typography>;
+  }
+  return comments.map((comment) => (
+    <Box key={comment._id} sx={{ mb: 2 }}>
+      <Typography variant="body2" color="textSecondary">
+        {formatDateTime(comment.date_time)}
+      </Typography>
+      {comment.user && (
+        <Typography variant="body2">
+          <strong>
+            <Button
+              component={Link}
+              to={`/users/${comment.user._id}`}
+              size="small"
+            >
+              {comment.user.first_name} {comment.user.last_name}
+            </Button>
+          </strong>
+        </Typography>
+      )}
+      <Typography variant="body1">{comment.comment}</Typography>
+    </Box>
+  ));
 }
 
 /**
  * Define UserPhotos, a React component of Project 4.
  */
-function UserPhotos({ advancedFeaturesEnabled }) {
+function UserPhotos({ advancedFeaturesEnabled, photoVersion = 0 }) {
   const { userId, photoId } = useParams();
   const navigate = useNavigate();
   const [user, setUser] = useState(null);
@@ -51,30 +106,35 @@ function UserPhotos({ advancedFeaturesEnabled }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
+  const refreshPhotos = useCallback(async () => {
+    const photosData = await fetchModel(`/photosOfUser/${userId}`);
+    setPhotos(photosData);
+  }, [userId]);
+
   useEffect(() => {
-    Promise.all([
-      fetchModel(`/user/${userId}`),
-      fetchModel(`/photosOfUser/${userId}`),
-    ])
-      .then(([userData, photosData]) => {
+    const loadUserAndPhotos = async () => {
+      try {
+        const [userData, photosData] = await Promise.all([
+          fetchModel(`/user/${userId}`),
+          fetchModel(`/photosOfUser/${userId}`),
+        ]);
         setUser(userData);
         setPhotos(photosData);
 
-        // If advanced features and photoId provided, find the index
         if (advancedFeaturesEnabled && photoId && photosData.length > 0) {
           const index = photosData.findIndex((p) => p._id === photoId);
           if (index !== -1) {
             setCurrentPhotoIndex(index);
           }
         }
-
-        setLoading(false);
-      })
-      .catch((err) => {
+      } catch (err) {
         setError(err.message);
+      } finally {
         setLoading(false);
-      });
-  }, [userId, photoId, advancedFeaturesEnabled]);
+      }
+    };
+    loadUserAndPhotos();
+  }, [userId, photoId, advancedFeaturesEnabled, photoVersion]);
 
   const handlePreviousPhoto = () => {
     if (currentPhotoIndex > 0) {
@@ -111,7 +171,6 @@ function UserPhotos({ advancedFeaturesEnabled }) {
   // Render single photo view with stepper (Advanced Features enabled)
   if (advancedFeaturesEnabled && photos.length > 0) {
     const currentPhoto = photos[currentPhotoIndex];
-    const imageUrl = getImageUrl(currentPhoto.file_name);
 
     return (
       <Box>
@@ -124,13 +183,7 @@ function UserPhotos({ advancedFeaturesEnabled }) {
         </Typography>
 
         <Card sx={{ mb: 2 }}>
-          {imageUrl && (
-            <CardMedia
-              component="img"
-              image={imageUrl}
-              alt={currentPhoto.file_name}
-            />
-          )}
+          <PhotoMedia fileName={currentPhoto.file_name} />
           <CardContent>
             <Typography variant="subtitle1" gutterBottom>
               {formatDateTime(currentPhoto.date_time)}
@@ -139,29 +192,12 @@ function UserPhotos({ advancedFeaturesEnabled }) {
             <Typography variant="subtitle2" gutterBottom>
               Comments
             </Typography>
-            {currentPhoto.comments && currentPhoto.comments.length > 0 ? (
-              currentPhoto.comments.map((comment) => (
-                <Box key={comment._id} sx={{ mb: 2 }}>
-                  <Typography variant="body2" color="textSecondary">
-                    {formatDateTime(comment.date_time)}
-                  </Typography>
-                  <Typography variant="body2">
-                    <strong>
-                      <Button
-                        component={Link}
-                        to={`/users/${comment.user._id}`}
-                        size="small"
-                      >
-                        {comment.user.first_name} {comment.user.last_name}
-                      </Button>
-                    </strong>
-                  </Typography>
-                  <Typography variant="body1">{comment.comment}</Typography>
-                </Box>
-              ))
-            ) : (
-              <Typography>No comments for this photo.</Typography>
-            )}
+            <PhotoComments comments={currentPhoto.comments} />
+            <Divider sx={{ my: 2 }} />
+            <CommentForm
+              photoId={currentPhoto._id}
+              onCommentAdded={refreshPhotos}
+            />
           </CardContent>
         </Card>
 
@@ -205,17 +241,10 @@ function UserPhotos({ advancedFeaturesEnabled }) {
       ) : (
         <Grid container spacing={2}>
           {photos.map((photo) => {
-            const imageUrl = getImageUrl(photo.file_name);
             return (
               <Grid item xs={12} key={photo._id}>
                 <Card>
-                  {imageUrl && (
-                    <CardMedia
-                      component="img"
-                      image={imageUrl}
-                      alt={photo.file_name}
-                    />
-                  )}
+                  <PhotoMedia fileName={photo.file_name} alt={photo.file_name} />
                   <CardContent>
                     <Typography variant="subtitle1" gutterBottom>
                       {formatDateTime(photo.date_time)}
@@ -224,32 +253,12 @@ function UserPhotos({ advancedFeaturesEnabled }) {
                     <Typography variant="subtitle2" gutterBottom>
                       Comments
                     </Typography>
-                    {photo.comments && photo.comments.length > 0 ? (
-                      photo.comments.map((comment) => (
-                        <Box key={comment._id} sx={{ mb: 2 }}>
-                          <Typography variant="body2" color="textSecondary">
-                            {formatDateTime(comment.date_time)}
-                          </Typography>
-                          <Typography variant="body2">
-                            <strong>
-                              <Button
-                                component={Link}
-                                to={`/users/${comment.user._id}`}
-                                size="small"
-                              >
-                                {comment.user.first_name}{" "}
-                                {comment.user.last_name}
-                              </Button>
-                            </strong>
-                          </Typography>
-                          <Typography variant="body1">
-                            {comment.comment}
-                          </Typography>
-                        </Box>
-                      ))
-                    ) : (
-                      <Typography>No comments for this photo.</Typography>
-                    )}
+                    <PhotoComments comments={photo.comments} />
+                    <Divider sx={{ my: 2 }} />
+                    <CommentForm
+                      photoId={photo._id}
+                      onCommentAdded={refreshPhotos}
+                    />
                   </CardContent>
                 </Card>
               </Grid>
